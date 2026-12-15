@@ -381,7 +381,7 @@ const GUIDE=`<h1>Guía de Biblioteca Ferrer</h1><p>Esta es una guía breve inclu
 <h2>Marcapáginas</h2><p>El botón con forma de cinta marca la página actual. Verás la cinta en la esquina superior derecha mientras estés en una página marcada, igual que en un lector de tinta electrónica.</p>
 <h2>El cuaderno</h2><p>Reúne todos tus marcapáginas, subrayados y notas del libro, en orden. Desde ahí saltas a cualquiera de ellos o copias todas tus notas para pegarlas en un artículo o un correo.</p>
 <h2>Letra y pantalla</h2><p>En el botón Aa eliges el tema (caqui, papel o noche), el brillo, la calidez de la luz, la letra, el tamaño, el interlineado, los márgenes y la alineación. En horizontal el texto puede ir a dos columnas, como un libro abierto.</p>
-<h2>Añadir libros</h2><p>Importar archivos abre la app Archivos del iPad: elige uno o varios EPUB, PDF, documentos de Word, ODT, RTF, TXT, Markdown, HTML o FB2. Desde internet descarga un archivo con su enlace directo y lo guarda en tu biblioteca. Todo se queda en este iPad.</p>`;
+<h2>Añadir libros</h2><p>Importar archivos abre la app Archivos del iPad: elige uno o varios EPUB, PDF, documentos de Word, ODT, RTF, TXT, Markdown, HTML o FB2. Desde internet descarga un archivo con su enlace directo y lo guarda en tu biblioteca. Todo se queda en este iPad. Para sacar una copia de un libro, toca los tres puntos de su portada y elige Guardar en Archivos.</p>`;
 async function seed(){try{if(localStorage.getItem('bf-seeded'))return;localStorage.setItem('bf-seeded','1')}catch(e){}
   const all=await S.all('books');if(all.length)return;await S.put('conv',GUIDE,'guia');await S.put('books',{id:'guia',title:'Guía de Biblioteca Ferrer',author:'Libro de muestra',type:'guía',kind:'flow',added:Date.now(),opened:Date.now(),pct:0,loc:null,cover:null,shelf:''})}
 function coverHtml(b){return `<span class="cv">${b.cover?`<img src="${esc(b.cover)}" alt="">`:`<span class="tc"><b>${esc(b.title)}</b><i>${esc(b.author)}</i><em>${esc((b.type||'').toUpperCase())}</em></span>`}</span>`}
@@ -416,12 +416,29 @@ addEventListener('dragleave',()=>{if(--dragN<=0){dragN=0;$('#drop').hidden=true}
 addEventListener('dragover',e=>e.preventDefault());
 addEventListener('drop',e=>{e.preventDefault();dragN=0;$('#drop').hidden=true;if($('#reader').hidden&&e.dataTransfer?.files?.length)importFiles(e.dataTransfer.files)});
 
+const MIME={epub:'application/epub+zip',pdf:'application/pdf',docx:'application/vnd.openxmlformats-officedocument.wordprocessingml.document',doc:'application/msword',odt:'application/vnd.oasis.opendocument.text',rtf:'application/rtf',txt:'text/plain',md:'text/markdown',markdown:'text/markdown',html:'text/html',htm:'text/html',xhtml:'application/xhtml+xml',fb2:'application/x-fictionbook+xml'};
+async function bookFile(b){
+  let blob=await S.get('files',b.id),ext=MIME[b.type]?b.type:'';
+  if(!blob){const h=await S.get('conv',b.id);if(!h)return null;blob=new Blob([`<!DOCTYPE html><html lang="es"><meta charset="utf-8"><title>${esc(b.title)}</title><body>${h}</body></html>`]);ext='html'}
+  if(!ext)ext=blob.type.includes('pdf')?'pdf':blob.type.includes('epub')?'epub':'html';
+  const name=(b.title.replace(/[\\/:*?"<>|#&'%]+/g,' ').replace(/\s+/g,' ').trim().slice(0,80)||'libro')+'.'+ext;
+  return new File([blob],name,{type:MIME[ext]||blob.type||'application/octet-stream'});
+}
+async function saveToFiles(file){
+  if(!file)return toast('No encontré el archivo de este libro');
+  try{if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file]});return}}catch(e){if(e.name==='AbortError')return}
+  const u=URL.createObjectURL(file),a=document.createElement('a');a.href=u;a.download=file.name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
+  toast('Descargado: está en Archivos → Descargas',4000);
+}
 async function bookOptions(id){
   const b=await S.get('books',id);if(!b)return;const shelves=[...new Set(books.map(x=>x.shelf).filter(Boolean))];
+  let file=null;const ready=bookFile(b).then(f=>file=f).catch(()=>null);
   sheet(`<h2>Opciones del libro</h2><label for="oT">Título</label><input type="text" id="oT" value="${esc(b.title)}"><label for="oA">Autor</label><input type="text" id="oA" value="${esc(b.author)}">
   <label for="oS">Estante</label><input type="text" id="oS" list="oSL" value="${esc(b.shelf)}" placeholder="Ej. Música, Novela, Trabajo"><datalist id="oSL">${shelves.map(s=>`<option value="${esc(s)}">`).join('')}</datalist>
+  <label>Copia del archivo</label><button class="btn" data-a="exp"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>Guardar en Archivos</button>
   <div class="row"><button class="btn warn" data-a="del">Eliminar libro</button><span class="sp"></span><button class="btn" data-a="x">Cancelar</button><button class="btn dark" data-a="ok">Guardar</button></div>`,m=>{
     m.querySelector('[data-a=x]').onclick=closeSheet;
+    m.querySelector('[data-a=exp]').onclick=async()=>{if(!file)await ready;saveToFiles(file)};
     m.querySelector('[data-a=ok]').onclick=async()=>{b.title=m.querySelector('#oT').value.trim()||b.title;b.author=m.querySelector('#oA').value.trim();b.shelf=m.querySelector('#oS').value.trim();await S.put('books',b);closeSheet();renderLib()};
     m.querySelector('[data-a=del]').onclick=async()=>{if(!await ask(`¿Eliminar «${b.title}» y todas sus notas de este iPad?`,'Eliminar'))return;
       await S.del('books',id);await S.del('files',id);await S.del('conv',id);await S.del('conv',id+':loc');for(const n of (await S.all('notes')).filter(n=>n.bookId===id))await S.del('notes',n.id);toast('Libro eliminado');renderLib()};
