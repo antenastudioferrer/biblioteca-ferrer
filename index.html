@@ -331,19 +331,42 @@ async function importBlob(blob,name,typeHint){
   }
   const id=uid(),base=(name||'Documento').replace(/\.[^.]+$/,'').replace(/[_]+/g,' ').trim()||'Documento';
   const m={id,title:base,author:'',type:ext,size:blob.size,added:Date.now(),opened:0,pct:0,loc:null,cover:null,shelf:'',kind:'flow'};
-  if(ext==='epub'){await needEpub();const b=ePub(await blob.arrayBuffer(),{replacements:'base64'});const md=await b.loaded.metadata;m.title=(md.title||base).trim();m.author=(md.creator||'').trim();
-    try{const cu=await b.coverUrl();if(cu)m.cover=await shrink(cu)}catch(e){}try{b.destroy()}catch(e){}m.kind='epub'}
-  else if(ext==='pdf'){await needPdf();const doc=await pdfjsLib.getDocument({data:new Uint8Array(await blob.arrayBuffer())}).promise;
-    try{const mt=await doc.getMetadata();if(mt.info?.Title?.trim())m.title=mt.info.Title.trim();m.author=(mt.info?.Author||'').trim()}catch(e){}
-    try{m.cover=await pdfThumb(doc)}catch(e){}doc.destroy();m.kind='pdf'}
-  else{const r=await toHtml(blob,ext);if(!r.html.replace(/<[^>]+>/g,'').trim())throw new Error('no se encontró texto');await S.put('conv',r.html,id);m.warn=r.warn||'';if(r.title)m.title=r.title.trim();if(r.author)m.author=r.author.trim()}
-  await S.put('files',new Blob([await blob.arrayBuffer()],{type:blob.type}),id);
+  step('Leyendo el archivo…');
+  const ab=await withT(blob.arrayBuffer(),45000,'no se pudo leer el archivo; si está en iCloud, ábrelo una vez en Archivos para que se descargue');
+  if(ext==='epub'){step('Cargando el lector de EPUB…');await withT(needZip(),30000,'no se pudo cargar el lector (¿sin internet?)');step('Leyendo portada y datos…');
+    const md=await withT(epubMeta(ab),30000,'el EPUB parece dañado');m.title=md.title||base;m.author=md.author;m.cover=md.cover;m.kind='epub'}
+  else if(ext==='pdf'){step('Cargando el lector de PDF…');await withT(needPdf(),40000,'no se pudo cargar el lector (¿sin internet?)');step('Leyendo portada y datos…');
+    const doc=await withT(pdfjsLib.getDocument({data:new Uint8Array(ab.slice(0))}).promise,40000,'el PDF parece dañado');
+    try{const mt=await withT(doc.getMetadata(),8000);if(mt.info?.Title?.trim())m.title=mt.info.Title.trim();m.author=(mt.info?.Author||'').trim()}catch(e){}
+    try{m.cover=await withT(pdfThumb(doc),15000)}catch(e){}try{doc.destroy()}catch(e){}m.kind='pdf'}
+  else{step('Convirtiendo el documento…');const r=await withT(toHtml(new Blob([ab],{type:blob.type}),ext),60000,'la conversión tardó demasiado');if(!r.html.replace(/<[^>]+>/g,'').trim())throw new Error('no se encontró texto');await S.put('conv',r.html,id);m.warn=r.warn||'';if(r.title)m.title=r.title.trim();if(r.author)m.author=r.author.trim()}
+  step('Guardando en tu biblioteca…');
+  await withT(S.put('files',new Blob([ab],{type:blob.type||MIME[ext]||''}),id),45000,'no se pudo guardar (¿falta espacio en el iPad?)');
   await S.put('books',m);return m;
+}
+const withT=(p,ms,msg)=>Promise.race([p,new Promise((_,rej)=>setTimeout(()=>rej(new Error(msg||'tardó demasiado')),ms))]);
+let stepLabel='';const step=t=>toast(stepLabel+t,90000);
+async function epubMeta(ab){
+  const z=await JSZip.loadAsync(ab),X=t=>new DOMParser().parseFromString(t,'application/xml');
+  const cf=z.file('META-INF/container.xml');if(!cf)throw new Error('falta container.xml');
+  const opfPath=X(await cf.async('string')).getElementsByTagNameNS('*','rootfile')[0]?.getAttribute('full-path');
+  const of=opfPath&&z.file(opfPath);if(!of)throw new Error('falta el índice del EPUB');
+  const opf=X(await of.async('string')),base=opfPath.includes('/')?opfPath.replace(/[^/]+$/,''):'';
+  const dc=n=>(opf.getElementsByTagNameNS('*',n)[0]?.textContent||'').replace(/\s+/g,' ').trim();
+  const items=[...opf.getElementsByTagNameNS('*','item')];
+  let it=items.find(i=>(i.getAttribute('properties')||'').split(/\s+/).includes('cover-image'));
+  if(!it){const mt=[...opf.getElementsByTagNameNS('*','meta')].find(x=>x.getAttribute('name')==='cover');if(mt)it=items.find(i=>i.getAttribute('id')===mt.getAttribute('content'))}
+  if(!it)it=items.find(i=>/^image\//.test(i.getAttribute('media-type')||'')&&/cover|portada/i.test((i.getAttribute('id')||'')+(i.getAttribute('href')||'')));
+  let cover=null;
+  if(it)try{const path=decodeURIComponent(new URL(it.getAttribute('href'),'http://x/'+base).pathname.slice(1));const f=z.file(path);
+    if(f){const u=URL.createObjectURL(new Blob([await f.async('uint8array')],{type:it.getAttribute('media-type')||'image/jpeg'}));cover=await withT(shrink(u),8000).catch(()=>null);URL.revokeObjectURL(u)}}catch(e){}
+  return{title:dc('title'),author:dc('creator'),cover};
 }
 async function importFiles(list){
   const fs=[...list];let ok=0;
-  for(let i=0;i<fs.length;i++){toast(`Importando ${i+1} de ${fs.length}: ${fs[i].name}`,60000);try{await importBlob(fs[i],fs[i].name);ok++}catch(e){toast(`No pude abrir «${fs[i].name}»: ${e.message}`,5000);await new Promise(r=>setTimeout(r,1500))}}
-  if(ok)toast(ok===1?'Libro añadido a tu biblioteca':`${ok} libros añadidos`);renderLib();
+  for(let i=0;i<fs.length;i++){stepLabel=(fs.length>1?`${i+1} de ${fs.length} · `:'')+fs[i].name+' — ';step('Importando…');
+    try{await withT(importBlob(fs[i],fs[i].name),180000,'tardó demasiado');ok++}catch(e){toast(`No pude abrir «${fs[i].name}»: ${e.message}`,7000);await new Promise(r=>setTimeout(r,2500))}}
+  stepLabel='';if(ok)toast(ok===1?'Libro añadido a tu biblioteca':`${ok} libros añadidos`);renderLib();
 }
 
 /* ---------- desde internet ---------- */
@@ -592,7 +615,7 @@ async function openBook(id){
   const m=await S.get('books',id);if(!m)return;cur=m;notes=(await S.all('notes')).filter(n=>n.bookId===id);
   $('#lib').hidden=true;$('#reader').hidden=false;$('#reader').classList.add('chrome');$('#rtitle').textContent=m.title;$('#mA').textContent='';$('#mB').textContent='';$('#ribbon').hidden=true;
   const st=$('#stage');st.innerHTML='<div class="msg">Abriendo…</div>';
-  try{R=m.kind==='epub'?new EpubR(m):m.kind==='pdf'?new PdfR(m):new FlowR(m);await R.mount(st);for(const n of notes)if(n.kind==='hl')R.addHL(n);onMove();
+  try{R=m.kind==='epub'?new EpubR(m):m.kind==='pdf'?new PdfR(m):new FlowR(m);await withT(R.mount(st),60000,'el lector tardó demasiado en abrir este libro; ciérralo y vuelve a intentar con internet');for(const n of notes)if(n.kind==='hl')R.addHL(n);onMove();
     if(m.warn)toast(m.warn,5000);setTimeout(()=>$('#reader').classList.remove('chrome'),1800)}
   catch(e){R=null;st.innerHTML=`<div class="msg"><div>No se pudo abrir este libro.<br><small>${esc(e.message||e)}</small><br><br><button class="btn" onclick="this.closest('.msg').remove()">Entendido</button></div></div>`}
 }
