@@ -174,9 +174,9 @@ body[data-skin=noche] .phl{mix-blend-mode:screen}
     <button class="nb" id="bNext" aria-label="Página siguiente"><span>Siguiente</span><b>›</b></button>
   </footer>
   <div id="coach" hidden>
-    <div class="cz"><b class="ar">‹</b>Toca este lado o desliza hacia la derecha para regresar</div>
+    <div class="cz"><b class="ar">‹</b>Toca este lado (o desliza hacia la derecha) para regresar</div>
     <div class="cz mid"><div>Para <b>subrayar</b> o <b>escribir una nota</b>, mantén el dedo sobre una palabra y arrastra. Aparecerán las tintas abajo.</div><div>Arriba tienes Biblioteca, Índice, Buscar, Notas, Letra y Marcar. Abajo, los botones de página y la barra para saltar.</div><button class="btn dark" id="coachOk">Entendido</button></div>
-    <div class="cz"><b class="ar">›</b>Toca este lado o desliza hacia la izquierda para avanzar</div>
+    <div class="cz"><b class="ar">›</b>Toca cualquier parte de aquí en adelante (o desliza hacia la izquierda) para avanzar</div>
   </div>
 </section>
 
@@ -215,6 +215,7 @@ body[data-skin=noche] .phl{mix-blend-mode:screen}
 #dim{background:#000;opacity:0}#warmL{background:rgb(255,150,40);mix-blend-mode:multiply;opacity:0}
 </style>
 <div id="selbar" hidden>
+  <span style="font-weight:600;padding:0 6px 0 8px;white-space:nowrap">Marcar:</span>
   <button class="dot" data-c="gris" style="--c:#7d7869" aria-label="Resaltar en gris"></button>
   <button class="dot" data-c="amarillo" style="--c:#c9a83a" aria-label="Resaltar en amarillo"></button>
   <button class="dot" data-c="azul" style="--c:#5b7f9e" aria-label="Resaltar en azul"></button>
@@ -488,7 +489,7 @@ async function bookOptions(id){
 }
 
 /* ---------- lectores ---------- */
-let R=null,cur=null,notes=[],pending=null,swiped=0,tx0=null,ty0=0,saveT;
+let R=null,cur=null,notes=[],pending=null,swiped=0,tx0=null,ty0=0,saveT,lastTapAt=0;
 const ink=()=>getComputedStyle(document.body).getPropertyValue('--ink').trim();
 
 class FlowR{
@@ -508,7 +509,7 @@ class FlowR{
     this.flow.style.setProperty('--h',h+'px');this.step=w+G;
     this.n=Math.max(1,Math.ceil((this.flow.scrollWidth+G-4)/this.step));
   }
-  show(p){this.p=Math.max(0,Math.min(this.n-1,p));this.flow.style.transform=`translateX(${-this.p*this.step}px)`;onMove()}
+  show(p){this.p=Math.max(0,Math.min(this.n-1,p));this.flow.style.transform=`translateX(${-this.p*this.step}px)`;if(!this.rz){this.anchor=null;requestAnimationFrame(()=>{if(!this.rz&&this.anchor==null)this.anchor=this.startOffset()})}onMove()}
   next(){this.p<this.n-1?this.show(this.p+1):toast('Fin del documento')}
   prev(){this.p>0&&this.show(this.p-1)}
   offOf(node,off){const r=document.createRange();r.setStart(this.flow,0);try{r.setEnd(node,off)}catch(e){return 0}return r.toString().length}
@@ -521,9 +522,9 @@ class FlowR{
     for(let y=r.top+6;y<r.top+r.height*.5;y+=14)for(const x of[r.left+4,r.left+30,r.left+r.width*.3]){const c=cp(x,y);if(c&&this.flow.contains(c[0])){const o=this.offOf(c[0],c[1]);if(this.pageOf(o)===this.p)return o}}
     return Math.round(this.p/Math.max(1,this.n)*this.len);
   }
-  restyle(){const o=this.startOffset();this.style();this.layout();this.goOffset(o)}
-  relayout(){const o=this.startOffset();this.layout();this.goOffset(o)}
-  loc(){return{o:this.startOffset()}}
+  restyle(){const o=this.anchor??this.startOffset();this.rz=true;this.style();this.layout();this.goOffset(o);this.anchor=o;this.rz=false}
+  relayout(){const o=this.anchor??this.startOffset();this.rz=true;this.layout();this.goOffset(o);this.anchor=o;this.rz=false}
+  loc(){return{o:this.anchor??this.startOffset()}}
   pct(){return this.n>1?this.p/(this.n-1):1}
   goPct(x){this.show(Math.round(x*(this.n-1)))}
   goLoc(l){this.goOffset(l.o??l.s??0)}
@@ -588,22 +589,23 @@ class EpubR{
     st.innerHTML='<div class="ev"></div>';this.ev=st.firstChild;
     this.rend=this.book.renderTo(this.ev,{width:'100%',height:'100%',flow:'paginated',spread:P.spread?'auto':'none',minSpreadWidth:860,allowScriptedContent:false});
     this.rend.hooks.content.register(c=>{this.inject(c);this.touch(c)});
-    this.rend.on('relocated',l=>{this.cur=l;onMove()});
+    this.rend.on('relocated',l=>{this.cur=l;if(!this.rz&&l?.start?.cfi)this.anchor=l.start.cfi;onMove()});
     this.rend.on('selected',(cfi,c)=>{const t=c.window.getSelection().toString().trim();if(t){pending={loc:{cfi},text:t};showSel()}});
     await this.book.ready;
     try{const nav=await this.book.loaded.navigation;const fl=(a,d)=>a.forEach(t=>{this.tocL.push({label:(t.label||'').trim(),depth:d,loc:{href:t.href}});t.subitems?.length&&d<3&&fl(t.subitems,d+1)});fl(nav.toc||[],0)}catch(e){}
     try{await withT(this.rend.display(this.m.loc?.cfi||undefined),15000)}catch(e){await withT(this.rend.display(),20000,'no se pudo mostrar el libro')}
     this.locs();
   }
-  touch(c){const d=c.document,w=c.window;if(!d||d.__bf)return;d.__bf=1;let sx=0,sy=0,st=0,lastTap=0;
+  touch(c){const d=c.document,w=c.window;if(!d||d.__bf)return;d.__bf=1;let sx=0,sy=0,st=0,selT=0;
     const sel=()=>{const s=w.getSelection();return s&&!s.isCollapsed&&s.toString().trim()};
     const tap=(x,t)=>{if(t&&t.closest&&t.closest('a'))return;hideSel();const fr=w.frameElement;tapAt((fr?fr.getBoundingClientRect().left:0)+x)};
     try{d.body.style.cursor='pointer'}catch(e){}
     d.addEventListener('touchstart',e=>{const t=e.changedTouches[0];sx=t.clientX;sy=t.clientY;st=Date.now()},{passive:true});
     d.addEventListener('touchend',e=>{const t=e.changedTouches[0],dx=t.clientX-sx,dy=t.clientY-sy,dt=Date.now()-st;if(sel())return;
-      if(Math.abs(dx)>45&&Math.abs(dx)>Math.abs(dy)*1.4&&dt<900){lastTap=Date.now();hideSel();dx<0?R&&R.next():R&&R.prev();return}
-      if(Math.abs(dx)<12&&Math.abs(dy)<12&&dt<450){lastTap=Date.now();tap(t.clientX,e.target)}},{passive:true});
-    d.addEventListener('click',e=>{if(Date.now()-lastTap<800||sel())return;tap(e.clientX,e.target)});
+      if(Math.abs(dx)>35&&Math.abs(dx)>Math.abs(dy)*1.2&&dt<1000){lastTapAt=Date.now();hideSel();dx<0?R&&R.next():R&&R.prev();return}
+      if(Math.abs(dx)<22&&Math.abs(dy)<22&&dt<600){lastTapAt=Date.now();tap(t.clientX,e.target)}},{passive:true});
+    d.addEventListener('click',e=>{if(Date.now()-lastTapAt<800||sel())return;lastTapAt=Date.now();tap(e.clientX,e.target)});
+    d.addEventListener('selectionchange',()=>{clearTimeout(selT);selT=setTimeout(()=>{const s=w.getSelection();if(!s||s.isCollapsed||!s.rangeCount)return;const t=s.toString().trim();if(!t)return;try{pending={loc:{cfi:c.cfiFromRange(s.getRangeAt(0))},text:t};showSel()}catch(e){}},350)});
     d.addEventListener('keyup',keyNav)}
   async locs(){await new Promise(r=>setTimeout(r,2500));if(!R||R!==this)return;try{const k=this.m.id+':loc',sv=await S.get('conv',k);if(sv)this.book.locations.load(sv);else{await this.book.locations.generate(1600);S.put('conv',this.book.locations.save(),k)}this.hasLoc=true;onMove()}catch(e){}}
   css(){const dark=P.skin==='noche',k=ink();return `html{color-scheme:${dark?'dark':'light'}}html,body{background:transparent!important;color:${k}!important}
@@ -613,12 +615,13 @@ p,li,blockquote{font-size:1em!important}p{text-align:inherit!important}h1,h2,h3,
 ::selection{background:${getComputedStyle(document.body).getPropertyValue('--sel')}}img,svg{max-width:100%!important;${dark?'filter:brightness(.75) grayscale(.3)':'filter:grayscale(.3) sepia(.1)'}}`}
   inject(c){const d=c.document;if(!d.getElementById('bf-font')){const l=d.createElement('link');l.id='bf-font';l.rel='stylesheet';l.href=FONT_CSS;d.head.appendChild(l)}
     let s=d.getElementById('bf-css');if(!s){s=d.createElement('style');s.id='bf-css';d.head.appendChild(s)}s.textContent=this.css()}
-  restyle(){const cfi=this.cur?.start?.cfi;for(const c of this.rend.getContents())this.inject(c);try{this.rend.spread(P.spread?'auto':'none',860)}catch(e){}
+  restyle(){const cfi=this.anchor||this.cur?.start?.cfi;this.rz=true;for(const c of this.rend.getContents())this.inject(c);try{this.rend.spread(P.spread?'auto':'none',860)}catch(e){}
     for(const n of notes)if(n.kind==='hl'){this.removeHL(n);this.addHL(n)}
-    clearTimeout(this.rt);this.rt=setTimeout(()=>{try{this.rend.resize()}catch(e){}if(cfi)this.rend.display(cfi)},80)}
-  relayout(){}
+    clearTimeout(this.rt);this.rt=setTimeout(()=>{try{this.rend.resize()}catch(e){}this.back(cfi)},80)}
+  relayout(){this.rz=true;clearTimeout(this.rt);this.rt=setTimeout(()=>this.back(this.anchor),350)}
+  async back(cfi){try{if(cfi)await this.rend.display(cfi)}catch(e){}setTimeout(()=>{this.rz=false;if(cfi)this.anchor=cfi;onMove()},250)}
   next(){this.rend.next()} prev(){this.rend.prev()}
-  loc(){return{cfi:this.cur?.start?.cfi}}
+  loc(){return{cfi:this.anchor||this.cur?.start?.cfi}}
   pct(){if(!this.cur)return 0;if(this.hasLoc)try{return this.book.locations.percentageFromCfi(this.cur.start.cfi)||0}catch(e){}return this.cur.start.percentage||0}
   goPct(x){if(this.hasLoc)return this.rend.display(this.book.locations.cfiFromPercentage(x));const it=this.book.spine.get(Math.min(this.book.spine.length-1,Math.floor(x*this.book.spine.length)));it&&this.rend.display(it.href)}
   goLoc(l){this.rend.display(l.cfi||l.href)}
@@ -651,14 +654,14 @@ function onMove(){
   if(cur){clearTimeout(saveT);saveT=setTimeout(()=>{if(!R||!cur)return;cur.loc=R.loc();cur.pct=R.pct();cur.opened=Date.now();S.put('books',cur).catch(()=>{})},700)}
 }
 const bmHere=()=>R&&notes.find(n=>n.kind==='bm'&&R.isHere(n.loc));
-function tapAt(x){const w=innerWidth;if(x<w*.35)R&&R.prev();else if(x>w*.65)R&&R.next()}
-function swipeEnd(x,y,sel){if(tx0==null)return;const dx=x-tx0,dy=y-ty0;tx0=null;if(Math.abs(dx)>50&&Math.abs(dx)>Math.abs(dy)*1.5&&(!sel||sel.isCollapsed)){swiped=Date.now();dx<0?R.next():R.prev()}}
+function tapAt(x){if(!R)return;if(x<innerWidth*.3)R.prev();else R.next()}
+function swipeEnd(x,y,sel){if(tx0==null)return;const dx=x-tx0,dy=y-ty0;tx0=null;if(Math.abs(dx)>35&&Math.abs(dx)>Math.abs(dy)*1.2&&(!sel||sel.isCollapsed||!sel.toString().trim())){swiped=Date.now();dx<0?R.next():R.prev()}}
 function keyNav(e){if(!R||!$('#modal').hidden||/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName))return;
   if(['ArrowRight','PageDown',' '].includes(e.key)){e.preventDefault?.();R.next()}else if(['ArrowLeft','PageUp'].includes(e.key)){e.preventDefault?.();R.prev()}else if(e.key==='Escape'){closePanel();hideSel()}}
 addEventListener('keydown',keyNav);
 const hasSel=()=>{const s=getSelection();return s&&!s.isCollapsed&&s.toString().trim().length>0};
 const stage=$('#stage');
-stage.addEventListener('click',e=>{if(!R||Date.now()-swiped<400)return;if(R.kind==='epub'){if(e.target===stage||e.target===R.ev)tapAt(e.clientX);return}
+stage.addEventListener('click',e=>{if(!R||Date.now()-swiped<400||Date.now()-lastTapAt<500)return;if(R.kind==='epub'){if(e.target===stage||e.target===R.ev)tapAt(e.clientX);return}
   const m=e.target.closest&&e.target.closest('mark[data-id]');if(m&&!hasSel())return editNote(m.dataset.id);
   if(R.kind==='pdf'&&!hasSel()){const id=R.hitHL(e.clientX,e.clientY);if(id)return editNote(id)}
   if(hasSel())return;if(e.target.closest&&e.target.closest('a'))e.preventDefault();tapAt(e.clientX)});
@@ -749,12 +752,13 @@ $('#seek').oninput=e=>{$('#mB').textContent=Math.round(e.target.value/10)+'%'};
 $('#bPrev').onclick=()=>R&&R.prev();$('#bNext').onclick=()=>R&&R.next();
 $('#coachOk').onclick=()=>{$('#coach').hidden=true;try{localStorage.setItem('bf-coach','1')}catch(e){}};$('#coach').addEventListener('click',e=>{if(e.target.id==='coach'||e.target.closest('.cz:not(.mid)')){$('#coach').hidden=true;try{localStorage.setItem('bf-coach','1')}catch(x){}}});
 $('#seek').onchange=e=>R&&R.goPct(e.target.value/1000);
-let rzT;addEventListener('resize',()=>{clearTimeout(rzT);rzT=setTimeout(()=>R&&R.relayout(),220)});
+let rzT;addEventListener('resize',()=>{if(R&&!R.rz&&R.kind==='flow'&&R.anchor==null)R.anchor=R.startOffset();if(R)R.rz=true;clearTimeout(rzT);rzT=setTimeout(()=>R&&R.relayout(),260)});
 try{document.fonts.addEventListener('loadingdone',()=>{if(R&&R.kind==='flow'){clearTimeout(rzT);rzT=setTimeout(()=>R&&R.relayout(),150)}})}catch(e){}
 addEventListener('pagehide',()=>{if(cur&&R){cur.loc=R.loc();cur.pct=R.pct();S.put('books',cur)}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&cur&&R){cur.loc=R.loc();cur.pct=R.pct();S.put('books',cur)}});
 
 if('serviceWorker' in navigator&&location.protocol==='https:'&&!/claude|anthropic|usercontent/.test(location.hostname))navigator.serviceWorker.register('sw.js').catch(()=>{});
+window.__bf={get R(){return R},get notes(){return notes}};
 applyPrefs(false);
 seed().then(renderLib).catch(()=>renderLib());
 }

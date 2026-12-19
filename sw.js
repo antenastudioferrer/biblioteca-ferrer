@@ -1,5 +1,5 @@
 // Biblioteca Ferrer — funciona sin conexión después de la primera carga
-const V='bf-v4';
+const V='bf-v5';
 const SHELL=['./','index.html','manifest.webmanifest','icon-192.png','icon-512.png'];
 const LIB_HOSTS=['cdnjs.cloudflare.com','cdn.jsdelivr.net','fonts.googleapis.com','fonts.gstatic.com'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(V).then(c=>c.addAll(SHELL)).then(()=>self.skipWaiting()))});
